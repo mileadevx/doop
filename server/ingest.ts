@@ -1,5 +1,6 @@
 import { env } from './env.ts'
 import type express from 'express'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { nanoid } from 'nanoid'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from './db/index.ts'
@@ -277,7 +278,13 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   const secret = String(req.params.key ?? '')
   if (!/^dk_[\w-]{20,}$/.test(secret)) return res.status(404).json({ error: 'unknown sync key' })
   const [key] = await db.select().from(syncKeys).where(eq(syncKeys.secret, secret))
-  if (!key) return res.status(404).json({ error: 'unknown sync key' })
+  /* defense in depth: re-verify the presented secret in constant time, so a
+     lookup that ever matched more loosely still refuses a wrong key */
+  const presented = createHash('sha256').update(secret).digest()
+  const stored = key ? createHash('sha256').update(key.secret).digest() : null
+  if (!key || !stored || !timingSafeEqual(presented, stored)) {
+    return res.status(404).json({ error: 'unknown sync key' })
+  }
   const canvas = await store.load(key.canvasId)
   if (!canvas) return res.status(410).json({ error: 'the canvas this key points at no longer exists' })
 

@@ -53,7 +53,12 @@
     /* unparsable src */
   }
   var KEY =
-    (script && script.getAttribute('data-key')) || (srcUrl && srcUrl.searchParams.get('key')) || window.doopSyncKey
+    (script && script.getAttribute('data-key')) || window.doopSyncKey || (srcUrl && srcUrl.searchParams.get('key'))
+  if (KEY && !(script && script.getAttribute('data-key')) && !window.doopSyncKey) {
+    /* the key in the src query string leaks into server logs, Referer headers
+       and browser history — accepted for compatibility, but deprecated */
+    console.warn('[doop-sync] passing the key in the script src is deprecated — use data-key or window.doopSyncKey')
+  }
   var HOST =
     (script && script.getAttribute('data-host')) ||
     (srcUrl && srcUrl.searchParams.get('host')) ||
@@ -159,8 +164,15 @@
      skipped/failed so we don't retry every capture. */
   var assetCache = {}
 
+  /* URLs that carry a credential in the query are never fetched for inlining */
+  var CREDENTIAL_PARAM = /[?&](token|key|access_token|api_?key|sig|signature|auth|password|secret)=/i
+
   function toDataUri(abs, budget) {
     if (assetCache[abs] !== undefined) return Promise.resolve(assetCache[abs])
+    if (CREDENTIAL_PARAM.test(abs)) {
+      assetCache[abs] = null
+      return Promise.resolve(null)
+    }
     return fetch(abs)
       .then(function (r) {
         if (!r.ok) throw new Error('' + r.status)
@@ -285,10 +297,16 @@
     }
 
     /* never ship what people typed — the snapshot is about the design */
-    var inputs = root.querySelectorAll('input,textarea')
+    var inputs = root.querySelectorAll('input,textarea,select,[contenteditable="true"],[contenteditable=""]')
     for (i = 0; i < inputs.length; i++) {
-      inputs[i].removeAttribute('value')
-      if (inputs[i].tagName === 'TEXTAREA') inputs[i].textContent = ''
+      var el = inputs[i]
+      el.removeAttribute('value')
+      if (el.tagName === 'TEXTAREA' || el.hasAttribute('contenteditable')) el.textContent = ''
+      if (el.tagName === 'SELECT') el.selectedIndex = -1
+      /* password fields and anything marked as a credential stay redacted
+         even if the app moved the value into a data attribute */
+      var ac = (el.getAttribute('autocomplete') || '').toLowerCase()
+      if (el.type === 'password' || ac.indexOf('password') !== -1 || ac.indexOf('cc-') === 0) el.textContent = '•••'
     }
     var masked = MASK ? root.querySelectorAll('[data-doop-mask],' + MASK) : root.querySelectorAll('[data-doop-mask]')
     for (i = 0; i < masked.length; i++) masked[i].textContent = '•••'

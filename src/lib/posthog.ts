@@ -60,10 +60,11 @@ if (!key) {
     },
     session_recording: {
       recordCrossOriginIframes: true,
-      /* a design tool: what people type into prompts/comments is the point
-         of watching a replay. Credentials stay masked. */
-      maskAllInputs: false,
-      maskInputOptions: { password: true, email: true },
+      /* prompts, comments, canvas names and search queries are typed into
+         input/textarea fields, so masking all inputs keeps them — and any
+         credentials — out of the recording. */
+      maskAllInputs: true,
+      maskInputOptions: { password: true, email: true, text: true, tel: true, number: true, search: true },
     },
     disable_session_recording: localStorage.getItem(NO_REPLAY_KEY) === '1',
     defaults: '2026-05-30',
