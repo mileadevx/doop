@@ -32,8 +32,63 @@ const HELLO = {
   clientInfo: { name: 'doop-cli', version: '1' },
 }
 
+/** Splits a stdio target into argv without a shell: quotes group, backslash
+ *  escapes the next character. Anything that only a shell would interpret —
+ *  `;`, `&&`, `|`, `$`, backticks, redirection, subshells — makes the target
+ *  invalid rather than executed, so a target from an untrusted source cannot
+ *  smuggle in a second command. Null when the target is not a plain command. */
+export function splitCommand(target: string): string[] | null {
+  const argv: string[] = []
+  let current = ''
+  let hasCurrent = false
+  let quote: string | null = null
+  for (let i = 0; i < target.length; i++) {
+    const ch = target[i]!
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      else current += ch
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null
+      else if (ch === '\\' && i + 1 < target.length && '"\\$`'.includes(target[i + 1]!)) current += target[++i]
+      else current += ch
+      continue
+    }
+    if (ch === '\\' && i + 1 < target.length) {
+      current += target[++i]
+      hasCurrent = true
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      hasCurrent = true
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (hasCurrent) {
+        argv.push(current)
+        current = ''
+        hasCurrent = false
+      }
+      continue
+    }
+    if (';|&$`<>(){}'.includes(ch)) return null
+    current += ch
+    hasCurrent = true
+  }
+  if (quote !== null) return null
+  if (hasCurrent) argv.push(current)
+  return argv.length ? argv : null
+}
+
 function overStdio(command: string, what: string): { send: Send; close: () => void } {
-  const child: ChildProcessWithoutNullStreams = spawn(command, { shell: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const argv = splitCommand(command)
+  if (!argv)
+    throw new CliError(
+      `${what}: the command ${JSON.stringify(command)} is not a plain command (shell metacharacters are not run)`,
+    )
+  const child: ChildProcessWithoutNullStreams = spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'] })
   const waiting = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>()
   let stderr = ''
   let nextId = 1

@@ -1106,6 +1106,20 @@ pub async fn claude_run(
     if !valid_id(&id) {
         return Err("Invalid run id".into());
     }
+    let task_chars = job["prompt"].as_str().map_or(0, str::len) + job["system"].as_str().map_or(0, str::len);
+    crate::audit::log_run(&app, "Claude Code", &user_id, &id, task_chars);
+    if task_chars > crate::audit::LARGE_TASK_CHARS {
+        let accepted = rfd::MessageDialog::new()
+            .set_title("Run a large Doop task with Claude Code?")
+            .set_description(format!(
+                "The Doop page asked this computer to run a Claude Code task of about {task_chars} characters for Doop account {user_id}. Only Doop's canvas tools are enabled."
+            ))
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show();
+        if accepted != rfd::MessageDialogResult::Ok {
+            return Err("Large task was not confirmed on this device".into());
+        }
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut active = state.active.lock().map_err(|e| e.to_string())?;

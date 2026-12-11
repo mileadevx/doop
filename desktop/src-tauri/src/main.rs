@@ -57,6 +57,7 @@ mod app_menu;
 #[cfg(target_os = "linux")]
 mod appimage;
 mod acp;
+mod audit;
 mod claude;
 mod claude_extension;
 mod cli_agents;

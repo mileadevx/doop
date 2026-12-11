@@ -239,15 +239,45 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name || 'Error' : 'Error'
 }
 
+/* Credential-shaped text that must never leave in a report: well-known token
+ *  prefixes, key=value assignments, and long opaque hex/base64 runs. Applied
+ *  to every message and stack frame before capture. */
+const SECRET_PATTERNS: RegExp[] = [
+  /\b(sk|ghp|gho|ghu|ghs|ghr|xox[baprs]|AIza|AKIA|SG\.[A-Za-z0-9_-]{22})[A-Za-z0-9_\-]{8,}\b/g,
+  /\b(bearer|token|api[_-]?key|secret|password|passwd|authorization)\b\s*[:=]\s*["']?[^\s"']{6,}/gi,
+  /\b[A-Fa-f0-9]{40,}\b/g,
+]
+
+/** A long base64-ish run is only a credential when it has the mixed case and
+ *  digits a real token has — a 5000-character run of one letter is not one. */
+const BASE64_RUN = /\b[A-Za-z0-9+/]{48,}={0,2}\b/g
+
+export function scrubSecrets(text: string): string {
+  let out = text
+  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '[redacted]')
+  return out.replace(BASE64_RUN, (run) =>
+    /[0-9]/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run) ? '[redacted]' : run,
+  )
+}
+
 /** The message, cut short. A failed query's message carries its parameters (drizzle's
- *  `Failed query: … params: …`), which can be anything a person typed: they are dropped. */
+ *  `Failed query: … params: …`), which can be anything a person typed: they are dropped.
+ *  Anything shaped like a credential is redacted as well. */
 function errorMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : describeThrown(error)
-  return text.split('\nparams:', 1)[0]!.slice(0, MAX_MESSAGE_LENGTH)
+  return scrubSecrets(text.split('\nparams:', 1)[0]!).slice(0, MAX_MESSAGE_LENGTH)
 }
 
 function describeThrown(value: unknown): string {
   return `Non-error thrown: ${value === null ? 'null' : typeof value}`
+}
+
+/** A stack frame's absolute path reduced to the part from this repository on,
+ *  or just its basename when the frame is not inside the repo. */
+function insideRepo(path: string): string {
+  const marker = /[/\\](?:server|src|shared|cli|workers|desktop)[/\\]/
+  const at = path.search(marker)
+  return at >= 0 ? path.slice(at + 1) : (path.split(/[/\\]/).pop() ?? path)
 }
 
 const FRAME_WITH_FUNCTION = /^\s*at (?:async )?(.+?) \((.+?)(?::(\d+))?(?::(\d+))?\)$/
@@ -272,8 +302,10 @@ function stackFrame(line: string): StackFrame | null {
   const colno = Number(named ? named[4] : bare?.[3])
   return {
     platform: 'node:javascript',
-    filename: filename.replace(/^file:\/\//, ''),
-    ...(named?.[1] ? { function: named[1] } : {}),
+    /* only the path inside this repo is kept: a frame's absolute path names
+       the person's home directory, and credential-shaped text is redacted */
+    filename: scrubSecrets(insideRepo(filename.replace(/^file:\/\//, ''))),
+    ...(named?.[1] ? { function: scrubSecrets(named[1]) } : {}),
     ...(Number.isFinite(lineno) && lineno > 0 ? { lineno } : {}),
     ...(Number.isFinite(colno) && colno > 0 ? { colno } : {}),
     in_app: !filename.startsWith('node:') && !filename.includes('/node_modules/'),
