@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v7
       # the test run below refuses any Node but the repo's (.node-version); ubuntu-latest ships an older one
@@ -65,7 +65,7 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/vscode-v')
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     permissions:
       contents: write
     steps:
